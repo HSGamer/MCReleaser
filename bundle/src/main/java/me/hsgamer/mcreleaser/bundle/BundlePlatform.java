@@ -13,6 +13,7 @@ import me.hsgamer.mcreleaser.hangar.HangarPlatform;
 import me.hsgamer.mcreleaser.modrinth.ModrinthPlatform;
 import me.hsgamer.mcreleaser.voxelshop.VoxelShopPlatform;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -57,11 +58,12 @@ public class BundlePlatform implements Platform {
     }
 
     @Override
-    public List<PropertyKey<?>> getRequiredPropertyKeys() {
-        return platforms.stream()
-                .flatMap(platform -> platform.getRequiredPropertyKeys().stream())
-                .distinct()
-                .toList();
+    public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
+        Map<PropertyKey<?>, Boolean> propertyKeys = new LinkedHashMap<>();
+        for (Platform platform : platforms) {
+            platform.getPropertyKeys().forEach((key, required) -> propertyKeys.merge(key, required, Boolean::logicalOr));
+        }
+        return propertyKeys;
     }
 
     @Override

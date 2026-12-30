@@ -19,7 +19,7 @@ import me.hsgamer.mcreleaser.renderer.html.MarkdownToHTMLConverter;
 import java.io.File;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public class VoxelShopPlatform implements Platform {
@@ -43,28 +43,24 @@ public class VoxelShopPlatform implements Platform {
     }
 
     @Override
-    public List<PropertyKey<?>> getRequiredPropertyKeys() {
-        return List.of(VoxelShopPropertyKey.KEY, VoxelShopPropertyKey.RESOURCE);
+    public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
+        return Map.ofEntries(
+                Map.entry(VoxelShopPropertyKey.KEY, true),
+                Map.entry(VoxelShopPropertyKey.RESOURCE, true),
+                Map.entry(VoxelShopPropertyKey.TAG, false),
+                Map.entry(VoxelShopPropertyKey.FILES, true)
+        );
     }
 
-    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
     @Override
     public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
         Logger logger = context.getLogger(getClass());
-        FileBundle fileBundle = context.getRequired(VoxelShopPropertyKey.FILES);
         if (!getMissingPropertyKeys(context).isEmpty()) {
             return Optional.empty();
         }
+        FileBundle fileBundle = context.getRequired(VoxelShopPropertyKey.FILES);
 
         BatchRunnable batchRunnable = new BatchRunnable();
-        TaskPool connectPool = batchRunnable.getTaskPool(0);
-        connectPool.addLast(process -> {
-            Methanol client = Methanol.create();
-            process.getData().put("client", client);
-            logger.info("Prepared client");
-            process.next();
-        });
-
         TaskPool preparePool = batchRunnable.getTaskPool(1);
         preparePool.addLast(process -> {
             String updateTitle = context.get(CommonPropertyKey.NAME);
@@ -98,11 +94,10 @@ public class VoxelShopPlatform implements Platform {
 
         TaskPool uploadPool = batchRunnable.getTaskPool(2);
         uploadPool.addLast(process -> {
-            Methanol client = process.getData().get("client");
             UpdateRequest updateRequest = process.getData().get("request");
             Gson gson = new Gson();
 
-            try {
+            try (Methanol client = Methanol.create()) {
                 MutableRequest request = MutableRequest.POST("https://api.voxel.shop/v1/doPostUpdate", HttpRequest.BodyPublishers.ofString(gson.toJson(updateRequest)))
                         .header("Content-Type", "application/json");
                 HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -129,10 +124,9 @@ public class VoxelShopPlatform implements Platform {
         });
 
         uploadPool.addLast(process -> {
-            Methanol client = process.getData().get("client");
             String uploadUrl = process.getData().get("uploadUrl");
 
-            try {
+            try (Methanol client = Methanol.create()) {
                 File file = process.getData().get("file");
                 MultipartBodyPublisher body = MultipartBodyPublisher.newBuilder()
                         .filePart("file", file.toPath(), MediaType.APPLICATION_OCTET_STREAM)

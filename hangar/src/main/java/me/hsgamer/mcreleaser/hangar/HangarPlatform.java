@@ -28,34 +28,34 @@ public class HangarPlatform implements Platform {
     private final String baseUrl = "https://hangar.papermc.io/api/v1";
 
     @Override
-    public List<PropertyKey<?>> getRequiredPropertyKeys() {
-        return List.of(HangarPropertyKey.KEY, HangarPropertyKey.PROJECT, HangarPropertyKey.PLATFORM, HangarPropertyKey.GAME_VERSIONS);
+    public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
+        return Map.ofEntries(
+                Map.entry(HangarPropertyKey.KEY, true),
+                Map.entry(HangarPropertyKey.PROJECT, true),
+                Map.entry(HangarPropertyKey.CHANNEL, false),
+                Map.entry(HangarPropertyKey.PLATFORM, true),
+                Map.entry(HangarPropertyKey.GAME_VERSIONS, true),
+                Map.entry(HangarPropertyKey.DEPENDENCIES, false),
+                Map.entry(HangarPropertyKey.FILES, true)
+        );
     }
 
-    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
     @Override
     public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
         Logger logger = context.getLogger(getClass());
-        FileBundle fileBundle = context.getRequired(HangarPropertyKey.FILES);
         if (!getMissingPropertyKeys(context).isEmpty()) {
             return Optional.empty();
         }
+        FileBundle fileBundle = context.getRequired(HangarPropertyKey.FILES);
 
         Gson gson = new Gson();
 
         BatchRunnable batchRunnable = new BatchRunnable();
         TaskPool connectPool = batchRunnable.getTaskPool(0);
         connectPool.addLast(process -> {
-            Methanol client = Methanol.create();
-            process.getData().put("client", client);
-            logger.info("Prepared client");
-            process.next();
-        });
-        connectPool.addLast(process -> {
-            Methanol client = process.getData().get("client");
             String key = context.getRequired(HangarPropertyKey.KEY);
 
-            try {
+            try (Methanol client = Methanol.create()) {
                 MutableRequest tokenRequest = MutableRequest.POST(baseUrl + "/authenticate?apiKey=" + key, HttpRequest.BodyPublishers.noBody());
                 HttpResponse<String> response = client.send(tokenRequest, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() != 200) {
@@ -160,13 +160,11 @@ public class HangarPlatform implements Platform {
 
         TaskPool uploadPool = batchRunnable.getTaskPool(2);
         uploadPool.addLast(process -> {
-            Methanol client = process.getData().get("client");
-
             String token = process.getData().get("token");
             VersionUpload versionUpload = process.getData().get("versionUpload");
             String project = context.getRequired(HangarPropertyKey.PROJECT);
 
-            try {
+            try (Methanol client = Methanol.create()) {
                 MultipartBodyPublisher body = MultipartBodyPublisher.newBuilder()
                         .formPart("versionUpload", null, HttpRequest.BodyPublishers.ofString(gson.toJson(versionUpload)), MediaType.APPLICATION_JSON)
                         .filePart("files", fileBundle.primaryFile().toPath(), MediaType.APPLICATION_OCTET_STREAM)

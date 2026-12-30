@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
@@ -53,30 +54,33 @@ public class CurseForgePlatform implements Platform {
     }
 
     @Override
-    public List<PropertyKey<?>> getRequiredPropertyKeys() {
-        return List.of(CurseForgePropertyKey.TOKEN, CurseForgePropertyKey.PROJECT);
+    public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
+        return Map.ofEntries(
+                Map.entry(CurseForgePropertyKey.TOKEN, true),
+                Map.entry(CurseForgePropertyKey.PROJECT, true),
+                Map.entry(CurseForgePropertyKey.TYPE, false),
+                Map.entry(CurseForgePropertyKey.RELEASE_TYPE, false),
+                Map.entry(CurseForgePropertyKey.GAME_VERSIONS, false),
+                Map.entry(CurseForgePropertyKey.RELATIONS, false),
+                Map.entry(CurseForgePropertyKey.MOD_LOADERS, false),
+                Map.entry(CurseForgePropertyKey.JAVA_VERSION, false),
+                Map.entry(CurseForgePropertyKey.ENVIRONMENT, false),
+                Map.entry(CurseForgePropertyKey.MANUAL, false),
+                Map.entry(CurseForgePropertyKey.FILES, true)
+        );
     }
 
-    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
     @Override
     public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
         Logger logger = context.getLogger(getClass());
-        FileBundle fileBundle = context.getRequired(CurseForgePropertyKey.FILES);
         if (!getMissingPropertyKeys(context).isEmpty()) {
             return Optional.empty();
         }
+        FileBundle fileBundle = context.getRequired(CurseForgePropertyKey.FILES);
 
         Gson gson = new Gson();
 
         BatchRunnable batchRunnable = new BatchRunnable();
-
-        TaskPool initPool = batchRunnable.getTaskPool(1);
-        initPool.addLast(process -> {
-            Methanol client = Methanol.create();
-            process.getData().put("client", client);
-            logger.info("Prepared client");
-            process.next();
-        });
 
         TaskPool setupPool = batchRunnable.getTaskPool(2);
         String type = context.get(CurseForgePropertyKey.TYPE, "minecraft");
@@ -88,8 +92,7 @@ public class CurseForgePlatform implements Platform {
                 List<Integer> gameVersions = new ArrayList<>();
                 process.getData().put("gameVersions", gameVersions);
 
-                Methanol client = process.getData().get("client");
-                try {
+                try (Methanol client = Methanol.create()) {
                     MutableRequest versionTypesEndpoint = MutableRequest.GET(endpoint + "/api/game/version-types")
                             .header("X-Api-Token", context.getRequired(CurseForgePropertyKey.TOKEN));
                     HttpResponse<String> versionTypesResponse = client.send(versionTypesEndpoint, HttpResponse.BodyHandlers.ofString());
@@ -254,13 +257,11 @@ public class CurseForgePlatform implements Platform {
 
         TaskPool uploadPool = batchRunnable.getTaskPool(4);
         uploadPool.addLast(process -> {
-            Methanol client = process.getData().get("client");
-
             String endpoint = process.getData().get("endpoint");
             Metadata metadata = process.getData().get("metadata");
             String project = context.getRequired(CurseForgePropertyKey.PROJECT);
 
-            try {
+            try (Methanol client = Methanol.create()) {
                 MultipartBodyPublisher body = MultipartBodyPublisher.newBuilder()
                         .formPart("metadata", null, HttpRequest.BodyPublishers.ofString(gson.toJson(metadata)), MediaType.APPLICATION_JSON)
                         .filePart("file", fileBundle.primaryFile().toPath(), MediaType.APPLICATION_OCTET_STREAM)

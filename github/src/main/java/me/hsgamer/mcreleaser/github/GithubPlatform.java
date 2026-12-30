@@ -18,7 +18,7 @@ import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public class GithubPlatform implements Platform {
@@ -67,33 +67,30 @@ public class GithubPlatform implements Platform {
     }
 
     @Override
-    public List<PropertyKey<?>> getRequiredPropertyKeys() {
-        return List.of(GithubPropertyKey.TOKEN, GithubPropertyKey.REPOSITORY, GithubPropertyKey.REF);
+    public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
+        return Map.ofEntries(
+                Map.entry(GithubPropertyKey.TOKEN, true),
+                Map.entry(GithubPropertyKey.REPOSITORY, true),
+                Map.entry(GithubPropertyKey.REF, true),
+                Map.entry(GithubPropertyKey.DRAFT, false),
+                Map.entry(GithubPropertyKey.PRERELEASE, false),
+                Map.entry(GithubPropertyKey.FILES, true)
+        );
     }
 
-    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
     @Override
     public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
         Logger logger = context.getLogger(getClass());
-        FileBundle fileBundle = context.getRequired(GithubPropertyKey.FILES);
         if (!getMissingPropertyKeys(context).isEmpty()) {
             return Optional.empty();
         }
+        FileBundle fileBundle = context.getRequired(GithubPropertyKey.FILES);
 
         Gson gson = new Gson();
         BatchRunnable runnable = new BatchRunnable();
 
-        TaskPool preparePool = runnable.getTaskPool(0);
-        preparePool.addLast(process -> {
-            Methanol client = Methanol.create();
-            process.getData().put("client", client);
-            logger.info("Prepared client");
-            process.next();
-        });
-
         TaskPool releasePool = runnable.getTaskPool(1);
         releasePool.addLast(process -> {
-            Methanol client = process.getData().get("client");
             String token = context.getRequired(GithubPropertyKey.TOKEN);
             String repository = context.getRequired(GithubPropertyKey.REPOSITORY);
             String tagName = getVersionFromRef(context.getRequired(GithubPropertyKey.REF));
@@ -102,7 +99,7 @@ public class GithubPlatform implements Platform {
                 process.complete();
                 return;
             }
-            try {
+            try (Methanol client = Methanol.create()) {
                 MutableRequest getRequest = withGitHubHeaders(
                         MutableRequest.GET(API_BASE + "/repos/" + repository + "/releases/tags/" + encode(tagName)),
                         token
@@ -155,11 +152,10 @@ public class GithubPlatform implements Platform {
 
         TaskPool uploadPool = runnable.getTaskPool(2);
         uploadPool.addLast(process -> {
-            Methanol client = process.getData().get("client");
             String token = context.getRequired(GithubPropertyKey.TOKEN);
             String repository = context.getRequired(GithubPropertyKey.REPOSITORY);
             ReleaseResponse release = process.getData().get("release");
-            try {
+            try (Methanol client = Methanol.create()) {
                 String uploadUrl = release.uploadUrl();
                 if (uploadUrl != null) {
                     int templateIndex = uploadUrl.indexOf('{');

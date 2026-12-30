@@ -25,6 +25,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -47,18 +48,28 @@ public class ModrinthPlatform implements Platform {
     }
 
     @Override
-    public List<PropertyKey<?>> getRequiredPropertyKeys() {
-        return List.of(ModrinthPropertyKey.TOKEN, ModrinthPropertyKey.PROJECT, ModrinthPropertyKey.LOADERS, ModrinthPropertyKey.GAME_VERSIONS);
+    public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
+        return Map.ofEntries(
+                Map.entry(ModrinthPropertyKey.TOKEN, true),
+                Map.entry(ModrinthPropertyKey.PROJECT, true),
+                Map.entry(ModrinthPropertyKey.VERSION_TYPE, false),
+                Map.entry(ModrinthPropertyKey.GAME_VERSIONS, true),
+                Map.entry(ModrinthPropertyKey.GAME_VERSION_TYPE, false),
+                Map.entry(ModrinthPropertyKey.FEATURED, false),
+                Map.entry(ModrinthPropertyKey.LOADERS, true),
+                Map.entry(ModrinthPropertyKey.DEPENDENCIES, false),
+                Map.entry(ModrinthPropertyKey.ENDPOINT, false),
+                Map.entry(ModrinthPropertyKey.FILES, true)
+        );
     }
 
-    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
     @Override
     public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
         Logger logger = context.getLogger(getClass());
-        FileBundle fileBundle = context.getRequired(ModrinthPropertyKey.FILES);
         if (!getMissingPropertyKeys(context).isEmpty()) {
             return Optional.empty();
         }
+        FileBundle fileBundle = context.getRequired(ModrinthPropertyKey.FILES);
 
         Gson gson = new Gson();
 
@@ -140,9 +151,8 @@ public class ModrinthPlatform implements Platform {
             String userAgent = context.getRequired(CommonPropertyKey.NAME) + "/" + context.getRequired(CommonPropertyKey.VERSION);
 
             VersionRequest request = process.getData().get("request");
-            Methanol client = Methanol.create();
 
-            try {
+            try (Methanol client = Methanol.create()) {
                 MultipartBodyPublisher.Builder builder = MultipartBodyPublisher.newBuilder();
                 builder.formPart("data", null, HttpRequest.BodyPublishers.ofString(gson.toJson(request)), MediaType.APPLICATION_JSON);
                 for (File file : fileBundle.allFiles()) {

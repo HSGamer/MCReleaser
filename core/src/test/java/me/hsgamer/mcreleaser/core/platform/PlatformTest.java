@@ -6,6 +6,7 @@ import me.hsgamer.mcreleaser.core.property.SystemContext;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -19,8 +20,11 @@ class PlatformTest {
     void returnsMissingRequiredKeys() {
         Platform platform = new Platform() {
             @Override
-            public List<PropertyKey<?>> getRequiredPropertyKeys() {
-                return List.of(REQUIRED, OPTIONAL);
+            public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
+                return Map.ofEntries(
+                        Map.entry(REQUIRED, true),
+                        Map.entry(OPTIONAL, false)
+                );
             }
 
             @Override
@@ -31,10 +35,10 @@ class PlatformTest {
         SystemContext context = new SystemContext() {
             @Override
             public String getRawValue(String key) {
-                return key.equals("required") ? "value" : null;
+                return null;
             }
         };
 
-        assertEquals(List.of(OPTIONAL), platform.getMissingPropertyKeys(context));
+        assertEquals(List.of(REQUIRED), platform.getMissingPropertyKeys(context));
     }
 }

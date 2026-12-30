@@ -2,15 +2,19 @@ package me.hsgamer.mcreleaser.version;
 
 import com.google.gson.Gson;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class MinecraftVersionFetcher {
@@ -22,17 +26,25 @@ public class MinecraftVersionFetcher {
             return CompletableFuture.completedFuture(versionManifestRef.get());
         }
 
-        HttpClient client = HttpClient.newHttpClient();
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(VERSION_URL))
-                .build();
-        return client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
-                .thenApply(HttpResponse::body)
-                .thenApply(inputStream -> new Gson().fromJson(new InputStreamReader(inputStream), VersionManifest.class))
-                .thenApply(manifest -> {
-                    versionManifestRef.set(manifest);
-                    return manifest;
-                });
+        return CompletableFuture.supplyAsync(() -> {
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(VERSION_URL))
+                    .build();
+            try (HttpClient client = HttpClient.newHttpClient()) {
+                HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                try (InputStream inputStream = response.body()) {
+                    return new Gson().fromJson(new InputStreamReader(inputStream, StandardCharsets.UTF_8), VersionManifest.class);
+                }
+            } catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new CompletionException(e);
+            }
+        }).thenApply(manifest -> {
+            versionManifestRef.set(manifest);
+            return manifest;
+        });
     }
 
     private static boolean isTypeMatched(VersionManifest.Version version, VersionTypeFilter versionTypeFilter) {

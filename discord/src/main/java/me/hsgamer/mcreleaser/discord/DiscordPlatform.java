@@ -148,11 +148,18 @@ public class DiscordPlatform implements Platform {
     }
 
     @Override
-    public List<PropertyKey<?>> getRequiredPropertyKeys() {
-        return List.of(DiscordPropertyKey.URL);
+    public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
+        return Map.ofEntries(
+                Map.entry(DiscordPropertyKey.URL, true),
+                Map.entry(DiscordPropertyKey.FILE, false),
+                Map.entry(DiscordPropertyKey.PROFILE_NAME, false),
+                Map.entry(DiscordPropertyKey.PROFILE_AVATAR, false),
+                Map.entry(DiscordPropertyKey.COLOR, false),
+                Map.entry(DiscordPropertyKey.LINKS, false),
+                Map.entry(DiscordPropertyKey.MENTIONS, false)
+        );
     }
 
-    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
     @Override
     public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
         if (!getMissingPropertyKeys(context).isEmpty()) {
@@ -187,8 +194,7 @@ public class DiscordPlatform implements Platform {
 
             String content = gson.toJson(message);
 
-            try {
-                Methanol client = Methanol.create();
+            try (Methanol client = Methanol.create()) {
                 MutableRequest post = MutableRequest.POST(webhookUrl, HttpRequest.BodyPublishers.ofString(content))
                         .header("Content-Type", "application/json");
                 HttpResponse<String> response = client.send(post, HttpResponse.BodyHandlers.ofString());
