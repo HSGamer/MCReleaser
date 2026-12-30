@@ -26,6 +26,11 @@ public class DiscordPlatform implements Platform {
     private final Logger logger = LoggerFactory.getLogger(getClass());
     private final Gson gson = new Gson();
 
+    static String formatDescription(String description) {
+        // Discord treats newlines as line breaks and renders CommonMark hard-break backslashes literally
+        return description.replace("\\\r\n", "\n").replace("\\\n", "\n");
+    }
+
     private JsonElement getDefaultMessage() {
         JsonObject jsonObject = new JsonObject();
         String project = CommonPropertyKey.PROJECT.getValue("");
@@ -63,7 +68,7 @@ public class DiscordPlatform implements Platform {
         JsonArray embeds = new JsonArray();
         JsonObject embed = new JsonObject();
         embed.addProperty("title", CommonPropertyKey.NAME.getValue(""));
-        embed.addProperty("description", CommonPropertyKey.DESCRIPTION.getValue(""));
+        embed.addProperty("description", formatDescription(CommonPropertyKey.DESCRIPTION.getValue("")));
 
         int color = 5814783;
         if (DiscordPropertyKey.COLOR.isPresent()) {
@@ -135,7 +140,7 @@ public class DiscordPlatform implements Platform {
                         .replace("{project}", CommonPropertyKey.PROJECT.getValue(""))
                         .replace("{name}", CommonPropertyKey.NAME.getValue(""))
                         .replace("{version}", CommonPropertyKey.VERSION.getValue(""))
-                        .replace("{description}", CommonPropertyKey.DESCRIPTION.getValue(""));
+                        .replace("{description}", formatDescription(CommonPropertyKey.DESCRIPTION.getValue("")));
                 return new JsonPrimitive(value);
             }
         }
