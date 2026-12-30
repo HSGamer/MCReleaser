@@ -17,5 +17,16 @@
             <artifactId>hscore-task</artifactId>
             <version>${core.version}</version>
         </dependency>
+
+        <dependency>
+            <groupId>com.github.jshaptic</groupId>
+            <artifactId>minimatch-javaport</artifactId>
+            <version>3.0.4-0</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-lang3</artifactId>
+            <version>3.22.0</version>
+        </dependency>
     </dependencies>
 </project>

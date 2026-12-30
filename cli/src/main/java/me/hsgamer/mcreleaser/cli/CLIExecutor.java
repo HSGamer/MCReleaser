@@ -11,6 +11,8 @@ import me.hsgamer.mcreleaser.core.util.Validate;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 public class CLIExecutor {
@@ -37,6 +39,14 @@ public class CLIExecutor {
     private static FileBundle getFileBundle() {
         String fileGlobs = CLIPropertyKey.FILES.getValue();
         Validate.check(fileGlobs != null, "File globs not found");
-        return PathUtil.getFileBundle(Paths.get("."), StringUtil.splitSpace(fileGlobs));
+        List<String> globs = new ArrayList<>();
+        for (String line : fileGlobs.split("\\R")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            globs.addAll(List.of(StringUtil.splitSpace(trimmed)));
+        }
+        return PathUtil.getFileBundle(Paths.get("."), globs);
     }
 }
