@@ -95,7 +95,12 @@ public class BundlePlatform implements Platform {
                 CompletableFuture<?>[] futures = runnableList.stream()
                         .map(CompletableFuture::runAsync)
                         .toArray(CompletableFuture[]::new);
-                CompletableFuture.allOf(futures).thenRun(process::next);
+                CompletableFuture.allOf(futures).whenComplete((ignored, throwable) -> {
+                    if (throwable != null) {
+                        context.getLogger(getClass()).error("Platform execution failed", throwable);
+                    }
+                    process.next();
+                });
             }
         });
 
