@@ -10,9 +10,6 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 public abstract class SystemContext {
-    private static final Logger NOOP_LOGGER = new Logger() {
-    };
-
     private final Map<PropertyKey<?>, Optional<Object>> cache = new ConcurrentHashMap<>();
 
     @Nullable
@@ -27,7 +24,7 @@ public abstract class SystemContext {
     }
 
     public Logger getLogger(String name) {
-        return NOOP_LOGGER;
+        return new JulLogger(name);
     }
 
     @SuppressWarnings("unchecked")
