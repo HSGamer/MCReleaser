@@ -20,8 +20,10 @@ import me.hsgamer.mcreleaser.core.util.StringUtil;
 import me.hsgamer.mcreleaser.version.MinecraftVersionFetcher;
 import me.hsgamer.mcreleaser.version.VersionTypeFilter;
 
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -34,6 +36,14 @@ import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 public class CurseForgePlatform implements Platform {
+    private static Methanol createClient() {
+        return Methanol.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(30))
+                .requestTimeout(Duration.ofMinutes(2))
+                .build();
+    }
+
     private record VersionType(String slug, int id) {
     }
 
@@ -92,7 +102,7 @@ public class CurseForgePlatform implements Platform {
                 List<Integer> gameVersions = new ArrayList<>();
                 process.getData().put("gameVersions", gameVersions);
 
-                try (Methanol client = Methanol.create()) {
+                try (Methanol client = createClient()) {
                     MutableRequest versionTypesEndpoint = MutableRequest.GET(endpoint + "/api/game/version-types")
                             .header("X-Api-Token", context.getRequired(CurseForgePropertyKey.TOKEN));
                     HttpResponse<String> versionTypesResponse = client.send(versionTypesEndpoint, HttpResponse.BodyHandlers.ofString());
@@ -261,7 +271,7 @@ public class CurseForgePlatform implements Platform {
             Metadata metadata = process.getData().get("metadata");
             String project = context.getRequired(CurseForgePropertyKey.PROJECT);
 
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 MultipartBodyPublisher body = MultipartBodyPublisher.newBuilder()
                         .formPart("metadata", null, HttpRequest.BodyPublishers.ofString(gson.toJson(metadata)), MediaType.APPLICATION_JSON)
                         .filePart("file", fileBundle.primaryFile().toPath(), MediaType.APPLICATION_OCTET_STREAM)

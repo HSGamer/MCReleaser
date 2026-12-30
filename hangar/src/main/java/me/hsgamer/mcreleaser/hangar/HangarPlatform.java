@@ -20,12 +20,22 @@ import me.hsgamer.mcreleaser.hangar.model.VersionUpload;
 import me.hsgamer.mcreleaser.version.MinecraftVersionFetcher;
 import me.hsgamer.mcreleaser.version.VersionTypeFilter;
 
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.*;
 
 public class HangarPlatform implements Platform {
     private final String baseUrl = "https://hangar.papermc.io/api/v1";
+
+    private static Methanol createClient() {
+        return Methanol.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(30))
+                .requestTimeout(Duration.ofMinutes(2))
+                .build();
+    }
 
     @Override
     public Map<PropertyKey<?>, Boolean> getPropertyKeys() {
@@ -55,7 +65,7 @@ public class HangarPlatform implements Platform {
         connectPool.addLast(process -> {
             String key = context.getRequired(HangarPropertyKey.KEY);
 
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 MutableRequest tokenRequest = MutableRequest.POST(baseUrl + "/authenticate?apiKey=" + key, HttpRequest.BodyPublishers.noBody());
                 HttpResponse<String> response = client.send(tokenRequest, HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() != 200) {
@@ -164,7 +174,7 @@ public class HangarPlatform implements Platform {
             VersionUpload versionUpload = process.getData().get("versionUpload");
             String project = context.getRequired(HangarPropertyKey.PROJECT);
 
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 MultipartBodyPublisher body = MultipartBodyPublisher.newBuilder()
                         .formPart("versionUpload", null, HttpRequest.BodyPublishers.ofString(gson.toJson(versionUpload)), MediaType.APPLICATION_JSON)
                         .filePart("files", fileBundle.primaryFile().toPath(), MediaType.APPLICATION_OCTET_STREAM)

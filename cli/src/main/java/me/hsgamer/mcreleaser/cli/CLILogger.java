@@ -11,7 +11,8 @@ public class CLILogger implements Logger {
     private final TaggedLogger logger;
 
     public CLILogger(String name) {
-        this.logger = tag(name);
+        int separator = Math.max(name.lastIndexOf('.'), name.lastIndexOf('$'));
+        this.logger = tag(separator >= 0 ? name.substring(separator + 1) : name);
     }
 
     @Override

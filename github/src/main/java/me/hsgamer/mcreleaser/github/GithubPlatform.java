@@ -15,14 +15,24 @@ import me.hsgamer.mcreleaser.core.property.SystemContext.Logger;
 
 import java.io.File;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
 public class GithubPlatform implements Platform {
     private static final String API_BASE = "https://api.github.com";
+
+    private static Methanol createClient() {
+        return Methanol.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(30))
+                .requestTimeout(Duration.ofMinutes(2))
+                .build();
+    }
     private static final String UPLOAD_BASE = "https://uploads.github.com";
 
     private record ReleaseRequest(
@@ -99,7 +109,7 @@ public class GithubPlatform implements Platform {
                 process.complete();
                 return;
             }
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 MutableRequest getRequest = withGitHubHeaders(
                         MutableRequest.GET(API_BASE + "/repos/" + repository + "/releases/tags/" + encode(tagName)),
                         token
@@ -155,7 +165,7 @@ public class GithubPlatform implements Platform {
             String token = context.getRequired(GithubPropertyKey.TOKEN);
             String repository = context.getRequired(GithubPropertyKey.REPOSITORY);
             ReleaseResponse release = process.getData().get("release");
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 String uploadUrl = release.uploadUrl();
                 if (uploadUrl != null) {
                     int templateIndex = uploadUrl.indexOf('{');

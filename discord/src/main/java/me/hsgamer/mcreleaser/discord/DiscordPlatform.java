@@ -12,17 +12,27 @@ import me.hsgamer.mcreleaser.core.property.SystemContext;
 import me.hsgamer.mcreleaser.core.property.SystemContext.Logger;
 import me.hsgamer.mcreleaser.core.util.StringUtil;
 
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 public class DiscordPlatform implements Platform {
     private final Gson gson = new Gson();
+
+    private static Methanol createClient() {
+        return Methanol.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(30))
+                .requestTimeout(Duration.ofMinutes(2))
+                .build();
+    }
 
     private record DefaultMessage(
             String content,
@@ -194,7 +204,7 @@ public class DiscordPlatform implements Platform {
 
             String content = gson.toJson(message);
 
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 MutableRequest post = MutableRequest.POST(webhookUrl, HttpRequest.BodyPublishers.ofString(content))
                         .header("Content-Type", "application/json");
                 HttpResponse<String> response = client.send(post, HttpResponse.BodyHandlers.ofString());

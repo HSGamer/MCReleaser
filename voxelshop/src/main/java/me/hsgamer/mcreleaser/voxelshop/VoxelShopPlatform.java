@@ -17,12 +17,22 @@ import me.hsgamer.mcreleaser.core.property.SystemContext.Logger;
 import me.hsgamer.mcreleaser.renderer.html.MarkdownToHTMLConverter;
 
 import java.io.File;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
 public class VoxelShopPlatform implements Platform {
+    private static Methanol createClient() {
+        return Methanol.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(30))
+                .requestTimeout(Duration.ofMinutes(2))
+                .build();
+    }
+
     private record UpdateRequest(
             @SerializedName("api_key") String apiKey,
             String product,
@@ -97,7 +107,7 @@ public class VoxelShopPlatform implements Platform {
             UpdateRequest updateRequest = process.getData().get("request");
             Gson gson = new Gson();
 
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 MutableRequest request = MutableRequest.POST("https://api.voxel.shop/v1/doPostUpdate", HttpRequest.BodyPublishers.ofString(gson.toJson(updateRequest)))
                         .header("Content-Type", "application/json");
                 HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
@@ -126,7 +136,7 @@ public class VoxelShopPlatform implements Platform {
         uploadPool.addLast(process -> {
             String uploadUrl = process.getData().get("uploadUrl");
 
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 File file = process.getData().get("file");
                 MultipartBodyPublisher body = MultipartBodyPublisher.newBuilder()
                         .filePart("file", file.toPath(), MediaType.APPLICATION_OCTET_STREAM)

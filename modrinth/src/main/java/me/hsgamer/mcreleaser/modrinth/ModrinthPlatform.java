@@ -21,8 +21,10 @@ import me.hsgamer.mcreleaser.version.VersionTypeFilter;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +32,14 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 public class ModrinthPlatform implements Platform {
+    private static Methanol createClient() {
+        return Methanol.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(30))
+                .requestTimeout(Duration.ofMinutes(2))
+                .build();
+    }
+
     private record VersionRequest(
             @SerializedName("project_id") String projectId,
             boolean featured,
@@ -152,7 +162,7 @@ public class ModrinthPlatform implements Platform {
 
             VersionRequest request = process.getData().get("request");
 
-            try (Methanol client = Methanol.create()) {
+            try (Methanol client = createClient()) {
                 MultipartBodyPublisher.Builder builder = MultipartBodyPublisher.newBuilder();
                 builder.formPart("data", null, HttpRequest.BodyPublishers.ofString(gson.toJson(request)), MediaType.APPLICATION_JSON);
                 for (File file : fileBundle.allFiles()) {
