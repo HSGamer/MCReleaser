@@ -14,6 +14,18 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 public class PathUtil {
+    public static FileBundle getFileBundle(Path currentPath, String fileGlobs) {
+        List<String> globs = new ArrayList<>();
+        for (String line : fileGlobs.split("\\R")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            globs.addAll(List.of(StringUtil.splitSpace(trimmed)));
+        }
+        return getFileBundle(currentPath, globs);
+    }
+
     public static FileBundle getFileBundle(Path currentPath, List<String> fileGlobs) {
         List<GlobPattern> patterns = new ArrayList<>();
         GlobPattern primaryPattern = null;

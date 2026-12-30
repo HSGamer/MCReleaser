@@ -1,5 +1,9 @@
 package me.hsgamer.mcreleaser.hangar;
 
+import com.github.mizosoft.methanol.MediaType;
+import com.github.mizosoft.methanol.Methanol;
+import com.github.mizosoft.methanol.MultipartBodyPublisher;
+import com.github.mizosoft.methanol.MutableRequest;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import me.hsgamer.hscore.task.BatchRunnable;
@@ -7,38 +11,33 @@ import me.hsgamer.hscore.task.element.TaskPool;
 import me.hsgamer.mcreleaser.core.file.FileBundle;
 import me.hsgamer.mcreleaser.core.platform.Platform;
 import me.hsgamer.mcreleaser.core.property.CommonPropertyKey;
-import me.hsgamer.mcreleaser.core.util.PropertyKeyUtil;
+import me.hsgamer.mcreleaser.core.property.PropertyKey;
+import me.hsgamer.mcreleaser.core.property.SystemContext;
+import me.hsgamer.mcreleaser.core.property.SystemContext.Logger;
 import me.hsgamer.mcreleaser.core.util.StringUtil;
 import me.hsgamer.mcreleaser.hangar.model.ApiSession;
 import me.hsgamer.mcreleaser.hangar.model.VersionUpload;
 import me.hsgamer.mcreleaser.version.MinecraftVersionFetcher;
 import me.hsgamer.mcreleaser.version.VersionTypeFilter;
-import org.apache.hc.client5.http.classic.HttpClient;
-import org.apache.hc.client5.http.classic.methods.HttpPost;
-import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
-import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
-import org.apache.hc.client5.http.impl.classic.HttpClients;
-import org.apache.hc.core5.http.ContentType;
-import org.apache.hc.core5.http.io.entity.EntityUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.*;
 
 public class HangarPlatform implements Platform {
     private final String baseUrl = "https://hangar.papermc.io/api/v1";
-    private final Logger logger = LoggerFactory.getLogger(getClass());
-
-    public HangarPlatform() {
-        if (HangarPropertyKey.GAME_VERSIONS.isAbsent() && CommonPropertyKey.GAME_VERSIONS.isPresent()) {
-            HangarPropertyKey.GAME_VERSIONS.setValue(CommonPropertyKey.GAME_VERSIONS.getValue());
-        }
-    }
 
     @Override
-    public Optional<BatchRunnable> createUploadRunnable(FileBundle fileBundle) {
-        if (PropertyKeyUtil.isAbsentAndAnnounce(logger, HangarPropertyKey.KEY, HangarPropertyKey.PROJECT, HangarPropertyKey.PLATFORM, HangarPropertyKey.GAME_VERSIONS)) {
+    public List<PropertyKey<?>> getRequiredPropertyKeys() {
+        return List.of(HangarPropertyKey.KEY, HangarPropertyKey.PROJECT, HangarPropertyKey.PLATFORM, HangarPropertyKey.GAME_VERSIONS);
+    }
+
+    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
+    @Override
+    public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
+        Logger logger = context.getLogger(getClass());
+        FileBundle fileBundle = context.getRequired(HangarPropertyKey.FILES);
+        if (!getMissingPropertyKeys(context).isEmpty()) {
             return Optional.empty();
         }
 
@@ -47,37 +46,37 @@ public class HangarPlatform implements Platform {
         BatchRunnable batchRunnable = new BatchRunnable();
         TaskPool connectPool = batchRunnable.getTaskPool(0);
         connectPool.addLast(process -> {
-            CloseableHttpClient client = HttpClients.createMinimal();
+            Methanol client = Methanol.create();
             process.getData().put("client", client);
             logger.info("Prepared client");
             process.next();
         });
         connectPool.addLast(process -> {
-            HttpClient client = process.getData().get("client");
-            String key = HangarPropertyKey.KEY.getValue();
+            Methanol client = process.getData().get("client");
+            String key = context.getRequired(HangarPropertyKey.KEY);
 
-            HttpPost tokenRequest = new HttpPost(baseUrl + "/authenticate?apiKey=" + key);
             try {
-                ApiSession apiSession = client.execute(tokenRequest, response -> {
-                    if (response.getCode() != 200) {
-                        logger.error("Failed to get token: {}", response.getCode());
-                        return null;
-                    }
-                    try {
-                        return gson.fromJson(EntityUtils.toString(response.getEntity()), ApiSession.class);
-                    } catch (Exception e) {
-                        logger.error("Failed to get token", e);
-                        return null;
-                    }
-                });
-                if (apiSession == null) {
+                MutableRequest tokenRequest = MutableRequest.POST(baseUrl + "/authenticate?apiKey=" + key, HttpRequest.BodyPublishers.noBody());
+                HttpResponse<String> response = client.send(tokenRequest, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() != 200) {
+                    logger.error("Failed to get token: {}", response.statusCode());
                     process.complete();
                     return;
                 }
-                process.getData().put("token", apiSession.token());
-                logger.info("Got token");
-                process.next();
-            } catch (IOException e) {
+                try {
+                    ApiSession apiSession = gson.fromJson(response.body(), ApiSession.class);
+                    if (apiSession == null) {
+                        process.complete();
+                        return;
+                    }
+                    process.getData().put("token", apiSession.token());
+                    logger.info("Got token");
+                    process.next();
+                } catch (Exception e) {
+                    logger.error("Failed to get token", e);
+                    process.complete();
+                }
+            } catch (Exception e) {
                 logger.error("Failed to get token", e);
                 process.complete();
             }
@@ -85,7 +84,7 @@ public class HangarPlatform implements Platform {
 
         TaskPool preparePool = batchRunnable.getTaskPool(1);
         preparePool.addLast(process -> {
-            List<String> gameVersions = Arrays.asList(StringUtil.splitSpace(HangarPropertyKey.GAME_VERSIONS.getValue()));
+            List<String> gameVersions = Arrays.asList(StringUtil.splitSpace(context.getRequired(HangarPropertyKey.GAME_VERSIONS)));
             MinecraftVersionFetcher.normalizeVersions(gameVersions, VersionTypeFilter.RELEASE).whenComplete((versions, throwable) -> {
                 if (throwable != null) {
                     logger.error("Failed to fetch version", throwable);
@@ -100,12 +99,12 @@ public class HangarPlatform implements Platform {
 
         });
         preparePool.addLast(process -> {
-            String channel = HangarPropertyKey.CHANNEL.getValue("Release");
+            String channel = context.get(HangarPropertyKey.CHANNEL, "Release");
 
             StringBuilder descriptionBuilder = new StringBuilder();
-            String nameValue = CommonPropertyKey.NAME.getValue();
-            String descriptionValue = CommonPropertyKey.DESCRIPTION.getValue();
-            String versionValue = CommonPropertyKey.VERSION.getValue();
+            String nameValue = context.getRequired(CommonPropertyKey.NAME);
+            String descriptionValue = context.getRequired(CommonPropertyKey.DESCRIPTION);
+            String versionValue = context.getRequired(CommonPropertyKey.VERSION);
             if (!Objects.equals(nameValue, versionValue)) {
                 descriptionBuilder.append("# Name: ").append(nameValue).append("\n\n");
             }
@@ -113,7 +112,7 @@ public class HangarPlatform implements Platform {
 
             String finalDescription = descriptionBuilder.toString();
 
-            String platformValue = HangarPropertyKey.PLATFORM.getValue();
+            String platformValue = context.getRequired(HangarPropertyKey.PLATFORM);
             VersionUpload.Platform hangarPlatform;
             try {
                 hangarPlatform = VersionUpload.Platform.valueOf(platformValue.toUpperCase());
@@ -128,11 +127,12 @@ public class HangarPlatform implements Platform {
             Map<VersionUpload.Platform, List<String>> platformDependencies = Map.of(hangarPlatform, gameVersionValue);
 
             List<VersionUpload.PluginDependency> pluginDependencies;
-            if (HangarPropertyKey.DEPENDENCIES.isPresent()) {
+            String dependenciesValue = context.get(HangarPropertyKey.DEPENDENCIES);
+            if (dependenciesValue != null) {
                 TypeToken<List<VersionUpload.PluginDependency>> typeToken = new TypeToken<>() {
                 };
                 try {
-                    pluginDependencies = gson.fromJson(HangarPropertyKey.DEPENDENCIES.getValue(), typeToken.getType());
+                    pluginDependencies = gson.fromJson(dependenciesValue, typeToken.getType());
                 } catch (Exception e) {
                     logger.error("Invalid dependencies", e);
                     process.complete();
@@ -160,47 +160,32 @@ public class HangarPlatform implements Platform {
 
         TaskPool uploadPool = batchRunnable.getTaskPool(2);
         uploadPool.addLast(process -> {
-            HttpClient client = process.getData().get("client");
+            Methanol client = process.getData().get("client");
 
             String token = process.getData().get("token");
             VersionUpload versionUpload = process.getData().get("versionUpload");
-            String project = HangarPropertyKey.PROJECT.getValue();
-
-            MultipartEntityBuilder builder = MultipartEntityBuilder.create()
-                    .addTextBody("versionUpload", gson.toJson(versionUpload), ContentType.APPLICATION_JSON)
-                    .addBinaryBody("files", fileBundle.primaryFile());
-
-            HttpPost request = new HttpPost(baseUrl + "/projects/" + project + "/upload");
-            request.addHeader("Authorization", "Bearer " + token);
-            request.setEntity(builder.build());
+            String project = context.getRequired(HangarPropertyKey.PROJECT);
 
             try {
-                boolean success = client.execute(request, response -> {
-                    if (response.getCode() != 200) {
-                        String responseBody = EntityUtils.toString(response.getEntity());
-                        logger.error("Failed to upload version: {} - {}", response.getCode(), responseBody);
-                        return false;
-                    }
-                    return true;
-                });
-                if (success) {
+                MultipartBodyPublisher body = MultipartBodyPublisher.newBuilder()
+                        .formPart("versionUpload", null, HttpRequest.BodyPublishers.ofString(gson.toJson(versionUpload)), MediaType.APPLICATION_JSON)
+                        .filePart("files", fileBundle.primaryFile().toPath(), MediaType.APPLICATION_OCTET_STREAM)
+                        .build();
+                MutableRequest request = MutableRequest.POST(baseUrl + "/projects/" + project + "/upload", body)
+                        .header("Authorization", "Bearer " + token)
+                        .header("Content-Type", body.mediaType().toString());
+
+                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() != 200) {
+                    logger.error("Failed to upload version: {} - {}", response.statusCode(), response.body());
+                } else {
                     logger.info("Uploaded version");
                 }
-                process.next();
-            } catch (IOException e) {
+                process.complete();
+            } catch (Exception e) {
                 logger.error("Failed to upload version", e);
                 process.complete();
             }
-        });
-        uploadPool.addLast(process -> {
-            CloseableHttpClient client = process.getData().get("client");
-            try {
-                client.close();
-                logger.info("Closed client");
-            } catch (IOException e) {
-                logger.error("Failed to close client", e);
-            }
-            process.complete();
         });
 
         return Optional.of(batchRunnable);

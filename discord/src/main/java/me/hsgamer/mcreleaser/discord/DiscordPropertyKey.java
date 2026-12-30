@@ -1,15 +1,17 @@
 package me.hsgamer.mcreleaser.discord;
 
 import me.hsgamer.mcreleaser.core.property.PropertyKey;
-import me.hsgamer.mcreleaser.core.property.PropertyPrefix;
+
+import java.util.function.Function;
 
 public interface DiscordPropertyKey {
-    PropertyPrefix DISCORD = new PropertyPrefix("discord");
-    PropertyKey URL = DISCORD.key("url");
-    PropertyKey FILE = DISCORD.key("file");
-    PropertyKey PROFILE_NAME = DISCORD.key("profileName");
-    PropertyKey PROFILE_AVATAR = DISCORD.key("profileAvatar");
-    PropertyKey COLOR = DISCORD.key("color");
-    PropertyKey LINKS = DISCORD.key("links");
-    PropertyKey MENTIONS = DISCORD.key("mentions");
+    String PREFIX = "discord";
+
+    PropertyKey<String> URL = new PropertyKey<>(PREFIX, "url", Function.identity());
+    PropertyKey<String> FILE = new PropertyKey<>(PREFIX, "file", Function.identity());
+    PropertyKey<String> PROFILE_NAME = new PropertyKey<>(PREFIX, "profileName", Function.identity());
+    PropertyKey<String> PROFILE_AVATAR = new PropertyKey<>(PREFIX, "profileAvatar", Function.identity());
+    PropertyKey<String> COLOR = new PropertyKey<>(PREFIX, "color", Function.identity());
+    PropertyKey<String> LINKS = new PropertyKey<>(PREFIX, "links", Function.identity());
+    PropertyKey<String> MENTIONS = new PropertyKey<>(PREFIX, "mentions", Function.identity());
 }

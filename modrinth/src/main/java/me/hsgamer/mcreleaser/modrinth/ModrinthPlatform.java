@@ -1,51 +1,62 @@
 package me.hsgamer.mcreleaser.modrinth;
 
+import com.github.mizosoft.methanol.MediaType;
+import com.github.mizosoft.methanol.Methanol;
+import com.github.mizosoft.methanol.MultipartBodyPublisher;
+import com.github.mizosoft.methanol.MutableRequest;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
+import com.google.gson.annotations.SerializedName;
 import me.hsgamer.hscore.task.BatchRunnable;
 import me.hsgamer.hscore.task.element.TaskPool;
 import me.hsgamer.mcreleaser.core.file.FileBundle;
 import me.hsgamer.mcreleaser.core.platform.Platform;
 import me.hsgamer.mcreleaser.core.property.CommonPropertyKey;
-import me.hsgamer.mcreleaser.core.util.PropertyKeyUtil;
+import me.hsgamer.mcreleaser.core.property.PropertyKey;
+import me.hsgamer.mcreleaser.core.property.SystemContext;
+import me.hsgamer.mcreleaser.core.property.SystemContext.Logger;
 import me.hsgamer.mcreleaser.core.util.StringUtil;
 import me.hsgamer.mcreleaser.version.MinecraftVersionFetcher;
 import me.hsgamer.mcreleaser.version.VersionTypeFilter;
-import org.apache.hc.client5.http.classic.methods.HttpPost;
-import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
-import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
-import org.apache.hc.client5.http.impl.classic.HttpClients;
-import org.apache.hc.core5.http.ContentType;
-import org.apache.hc.core5.http.HttpEntity;
-import org.apache.hc.core5.http.HttpException;
-import org.apache.hc.core5.http.io.entity.EntityUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
 public class ModrinthPlatform implements Platform {
-    private final Logger logger = LoggerFactory.getLogger(getClass());
+    private record VersionRequest(
+            @SerializedName("project_id") String projectId,
+            boolean featured,
+            String name,
+            String changelog,
+            @SerializedName("version_number") String versionNumber,
+            @SerializedName("version_type") String versionType,
+            JsonArray dependencies,
+            List<String> loaders,
+            @SerializedName("game_versions") List<String> gameVersions,
+            @SerializedName("file_parts") List<String> fileParts,
+            @SerializedName("primary_file") String primaryFile) {
+    }
 
-    public ModrinthPlatform() {
-        if (ModrinthPropertyKey.GAME_VERSIONS.isAbsent() && CommonPropertyKey.GAME_VERSIONS.isPresent()) {
-            ModrinthPropertyKey.GAME_VERSIONS.setValue(CommonPropertyKey.GAME_VERSIONS.getValue());
-        }
-        if (ModrinthPropertyKey.GAME_VERSION_TYPE.isAbsent() && CommonPropertyKey.GAME_VERSION_TYPE.isPresent()) {
-            ModrinthPropertyKey.GAME_VERSION_TYPE.setValue(CommonPropertyKey.GAME_VERSION_TYPE.getValue());
-        }
+    private record VersionResponse(String id) {
     }
 
     @Override
-    public Optional<BatchRunnable> createUploadRunnable(FileBundle fileBundle) {
-        if (PropertyKeyUtil.isAbsentAndAnnounce(logger, ModrinthPropertyKey.TOKEN, ModrinthPropertyKey.PROJECT, ModrinthPropertyKey.LOADERS, ModrinthPropertyKey.GAME_VERSIONS)) {
+    public List<PropertyKey<?>> getRequiredPropertyKeys() {
+        return List.of(ModrinthPropertyKey.TOKEN, ModrinthPropertyKey.PROJECT, ModrinthPropertyKey.LOADERS, ModrinthPropertyKey.GAME_VERSIONS);
+    }
+
+    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
+    @Override
+    public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
+        Logger logger = context.getLogger(getClass());
+        FileBundle fileBundle = context.getRequired(ModrinthPropertyKey.FILES);
+        if (!getMissingPropertyKeys(context).isEmpty()) {
             return Optional.empty();
         }
 
@@ -55,13 +66,14 @@ public class ModrinthPlatform implements Platform {
 
         TaskPool requestPool = batchRunnable.getTaskPool(1);
         requestPool.addLast(process -> {
-            List<String> gameVersionFilters = Arrays.asList(StringUtil.splitSpace(ModrinthPropertyKey.GAME_VERSIONS.getValue()));
+            List<String> gameVersionFilters = Arrays.asList(StringUtil.splitSpace(context.getRequired(ModrinthPropertyKey.GAME_VERSIONS)));
             VersionTypeFilter gameVersionTypeFilter = VersionTypeFilter.RELEASE;
-            if (ModrinthPropertyKey.GAME_VERSION_TYPE.isPresent()) {
+            String gameVersionTypeValue = context.get(ModrinthPropertyKey.GAME_VERSION_TYPE);
+            if (gameVersionTypeValue != null) {
                 try {
-                    gameVersionTypeFilter = VersionTypeFilter.valueOf(ModrinthPropertyKey.GAME_VERSION_TYPE.getValue().toUpperCase());
+                    gameVersionTypeFilter = VersionTypeFilter.valueOf(gameVersionTypeValue.toUpperCase());
                 } catch (IllegalArgumentException e) {
-                    logger.error("Invalid version type: {}", ModrinthPropertyKey.GAME_VERSION_TYPE.getValue(), e);
+                    logger.error("Invalid version type: {}", gameVersionTypeValue, e);
                     process.complete();
                     return;
                 }
@@ -78,92 +90,84 @@ public class ModrinthPlatform implements Platform {
             });
         });
         requestPool.addLast(process -> {
-            JsonObject request = new JsonObject();
-
-            request.addProperty("project_id", ModrinthPropertyKey.PROJECT.getValue());
-            request.addProperty("featured", ModrinthPropertyKey.FEATURED.asBoolean(true));
-
-            request.addProperty("name", CommonPropertyKey.NAME.getValue());
-            request.addProperty("changelog", CommonPropertyKey.DESCRIPTION.getValue());
-            request.addProperty("version_number", CommonPropertyKey.VERSION.getValue());
-            request.addProperty("version_type", ModrinthPropertyKey.VERSION_TYPE.getValue("release").toLowerCase());
-
-            if (ModrinthPropertyKey.DEPENDENCIES.isPresent()) {
-                try {
-                    JsonArray dependencies = gson.fromJson(ModrinthPropertyKey.DEPENDENCIES.getValue(), JsonArray.class);
-                    request.add("dependencies", dependencies);
-                } catch (Exception e) {
-                    logger.error("Invalid dependencies", e);
-                    process.complete();
-                    return;
+            try {
+                JsonArray dependencies;
+                String dependenciesValue = context.get(ModrinthPropertyKey.DEPENDENCIES);
+                if (dependenciesValue != null) {
+                    dependencies = gson.fromJson(dependenciesValue, JsonArray.class);
+                } else {
+                    dependencies = new JsonArray();
                 }
-            } else {
-                request.add("dependencies", gson.toJsonTree(Collections.emptyList()));
+
+                List<String> loaders = Arrays.asList(StringUtil.splitSpace(context.getRequired(ModrinthPropertyKey.LOADERS)));
+                process.getData().put("loaders", loaders);
+
+                List<String> gameVersions = process.getData().get("versionIds");
+                List<String> fileParts = fileBundle.allFiles().stream().map(File::getName).collect(Collectors.toList());
+                VersionRequest request = new VersionRequest(
+                        context.getRequired(ModrinthPropertyKey.PROJECT),
+                        context.get(ModrinthPropertyKey.FEATURED, true),
+                        context.getRequired(CommonPropertyKey.NAME),
+                        context.getRequired(CommonPropertyKey.DESCRIPTION),
+                        context.getRequired(CommonPropertyKey.VERSION),
+                        context.get(ModrinthPropertyKey.VERSION_TYPE, "release").toLowerCase(),
+                        dependencies,
+                        loaders,
+                        gameVersions,
+                        fileParts,
+                        fileBundle.primaryFile() != null ? fileBundle.primaryFile().getName() : null
+                );
+                process.getData().put("request", request);
+                logger.info("The request is ready");
+                process.next();
+            } catch (Exception e) {
+                logger.error("Invalid dependencies", e);
+                process.complete();
             }
-
-            List<String> loaders = Arrays.asList(StringUtil.splitSpace(ModrinthPropertyKey.LOADERS.getValue()));
-            request.add("loaders", gson.toJsonTree(loaders));
-            process.getData().put("loaders", loaders);
-
-            List<String> gameVersions = process.getData().get("versionIds");
-            request.add("game_versions", gson.toJsonTree(gameVersions));
-
-            List<String> fileParts = fileBundle.allFiles().stream().map(File::getName).collect(Collectors.toList());
-            request.add("file_parts", gson.toJsonTree(fileParts));
-            if (fileBundle.primaryFile() != null) {
-                request.addProperty("primary_file", fileBundle.primaryFile().getName());
-            }
-
-            process.getData().put("request", request);
-            logger.info("The request is ready");
-            process.next();
         });
 
         TaskPool uploadPool = batchRunnable.getTaskPool(3);
         uploadPool.addLast(process -> {
             String baseUrl;
-            if (ModrinthPropertyKey.ENDPOINT.getValue("production").equalsIgnoreCase("staging")) {
+            if (context.get(ModrinthPropertyKey.ENDPOINT, "production").equalsIgnoreCase("staging")) {
                 logger.info("Use staging endpoint");
                 baseUrl = "https://staging-api.modrinth.com";
             } else {
                 baseUrl = "https://api.modrinth.com";
             }
             String url = baseUrl + "/v2/version";
-            String token = ModrinthPropertyKey.TOKEN.getValue();
-            String userAgent = CommonPropertyKey.NAME.getValue() + "/" + CommonPropertyKey.VERSION.getValue();
+            String token = context.getRequired(ModrinthPropertyKey.TOKEN);
+            String userAgent = context.getRequired(CommonPropertyKey.NAME) + "/" + context.getRequired(CommonPropertyKey.VERSION);
 
-            JsonObject request = process.getData().get("request");
+            VersionRequest request = process.getData().get("request");
+            Methanol client = Methanol.create();
 
-            try (CloseableHttpClient client = HttpClients.createMinimal()) {
-                HttpPost post = new HttpPost(url);
-                post.setHeader("Authorization", token);
-                post.setHeader("User-Agent", userAgent);
-                post.setHeader("Accept", "application/json");
-
-                MultipartEntityBuilder builder = MultipartEntityBuilder.create();
-                builder.addTextBody("data", gson.toJson(request), ContentType.APPLICATION_JSON);
+            try {
+                MultipartBodyPublisher.Builder builder = MultipartBodyPublisher.newBuilder();
+                builder.formPart("data", null, HttpRequest.BodyPublishers.ofString(gson.toJson(request)), MediaType.APPLICATION_JSON);
                 for (File file : fileBundle.allFiles()) {
                     try {
-                        builder.addBinaryBody(file.getName(), file);
+                        builder.filePart(file.getName(), file.toPath(), MediaType.APPLICATION_OCTET_STREAM);
                     } catch (Exception e) {
                         logger.warn("Failed to add file", e);
                     }
                 }
-                HttpEntity entity = builder.build();
-                post.setEntity(entity);
-
-                JsonObject versionDto = client.execute(post, response -> {
-                    if (response.getCode() != 200) {
-                        throw new HttpException("Execute not successful. Got: %d %s", response.getCode(), EntityUtils.toString(response.getEntity()));
-                    }
-                    try {
-                        String body = EntityUtils.toString(response.getEntity());
-                        return gson.fromJson(body, JsonObject.class);
-                    } catch (Exception e) {
-                        throw new IOException("Failed to parse response", e);
-                    }
-                });
-                logger.info("Uploaded the version: {}", versionDto.get("id").getAsString());
+                MultipartBodyPublisher body = builder.build();
+                MutableRequest post = MutableRequest.POST(url, body)
+                        .header("Authorization", token)
+                        .header("User-Agent", userAgent)
+                        .header("Accept", "application/json")
+                        .header("Content-Type", body.mediaType().toString());
+                HttpResponse<String> response = client.send(post, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() != 200) {
+                    throw new IOException("Execute not successful. Got: " + response.statusCode() + " " + response.body());
+                }
+                try {
+                    VersionResponse versionDto = gson.fromJson(response.body(), VersionResponse.class);
+                    logger.info("Uploaded the version: {}", versionDto.id());
+                } catch (Exception e) {
+                    throw new IOException("Failed to parse response", e);
+                }
             } catch (Exception e) {
                 logger.warn("Failed to upload the version", e);
             }

@@ -1,79 +1,80 @@
 package me.hsgamer.mcreleaser.core.property;
 
-import java.util.Objects;
+import me.hsgamer.mcreleaser.core.util.Validate;
+import org.jetbrains.annotations.Nullable;
 
-public class PropertyKey {
+import java.util.function.BiFunction;
+import java.util.function.Function;
+
+public class PropertyKey<T> {
     private final String key;
-    private final String env;
+    @Nullable
+    private final PropertyKey<?> parent;
+    private final BiFunction<SystemContext, String, T> parser;
 
-    public PropertyKey(String key, String env) {
+    public PropertyKey(String key, Function<String, T> parser) {
+        this(key, (context, value) -> parser.apply(value), null);
+    }
+
+    public PropertyKey(String key, PropertyKey<T> parent) {
+        this(key, (context, value) -> value != null ? parent.parser.apply(context, value) : context.get(parent), parent);
+    }
+
+    // parser receives (nullable parentValue, nullable raw value)
+    public <P> PropertyKey(String key, PropertyKey<P> parent, BiFunction<P, String, T> parser) {
+        this(key, (context, value) -> {
+            P parentValue = context.get(parent);
+            return value == null && parentValue == null ? null : parser.apply(parentValue, value);
+        }, parent);
+    }
+
+    public PropertyKey(String prefix, String key, Function<String, T> parser) {
+        this(prefixKey(prefix, key), parser);
+    }
+
+    public PropertyKey(String prefix, String key, PropertyKey<T> parent) {
+        this(prefixKey(prefix, key), parent);
+    }
+
+    public <P> PropertyKey(String prefix, String key, PropertyKey<P> parent, BiFunction<P, String, T> parser) {
+        this(prefixKey(prefix, key), parent, parser);
+    }
+
+    private PropertyKey(String key, BiFunction<SystemContext, String, T> parser, @Nullable PropertyKey<?> parent) {
         this.key = key;
-        this.env = env;
+        this.parent = parent;
+        this.parser = parser;
     }
 
-    public PropertyKey(String key) {
-        this(key, camelToConstant(key));
+    public static <T> PropertyKey<T> of(String key, BiFunction<SystemContext, String, T> parser) {
+        return new PropertyKey<>(key, parser, null);
     }
 
-    private static String camelToConstant(String camel) {
-        StringBuilder constant = new StringBuilder();
-        for (char c : camel.toCharArray()) {
-            if (Character.isUpperCase(c)) {
-                constant.append('_');
-            }
-            constant.append(Character.toUpperCase(c));
-        }
-        return constant.toString();
+    private static String prefixKey(String prefix, String key) {
+        Validate.check(!key.isEmpty(), "Key cannot be empty");
+        return prefix + key.substring(0, 1).toUpperCase() + key.substring(1);
     }
 
     public String getKey() {
         return key;
     }
 
-    public String getEnv() {
-        return env;
+    @Nullable
+    public PropertyKey<?> getParent() {
+        return parent;
     }
 
-    public boolean isPresent() {
-        return getValue() != null;
-    }
-
-    public boolean isAbsent() {
-        return getValue() == null;
-    }
-
-    public String getValue() {
-        String value = System.getenv(env);
-        if (value == null) {
-            value = System.getProperty(key);
+    @Nullable
+    public T getValue(SystemContext context) {
+        String value = context.getRawValue(key);
+        if (value == null && parent == null) {
+            return null;
         }
-        return value;
+        return parser.apply(context, value);
     }
 
-    public void setValue(String value) {
-        System.setProperty(key, value);
-    }
-
-    public void setValue(Object value) {
-        setValue(Objects.toString(value));
-    }
-
-    public String getValue(String defaultValue) {
-        String value = getValue();
+    public T getValue(SystemContext context, T defaultValue) {
+        T value = getValue(context);
         return value == null ? defaultValue : value;
-    }
-
-    public Number asNumber(Number defaultValue) {
-        String value = getValue();
-        try {
-            return value == null ? defaultValue : Double.parseDouble(value);
-        } catch (NumberFormatException e) {
-            return defaultValue;
-        }
-    }
-
-    public boolean asBoolean(boolean defaultValue) {
-        String value = getValue();
-        return value == null ? defaultValue : Boolean.parseBoolean(value);
     }
 }

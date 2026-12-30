@@ -2,8 +2,9 @@ package me.hsgamer.mcreleaser.bundle;
 
 import me.hsgamer.hscore.task.BatchRunnable;
 import me.hsgamer.hscore.task.element.TaskPool;
-import me.hsgamer.mcreleaser.core.file.FileBundle;
 import me.hsgamer.mcreleaser.core.platform.Platform;
+import me.hsgamer.mcreleaser.core.property.PropertyKey;
+import me.hsgamer.mcreleaser.core.property.SystemContext;
 import me.hsgamer.mcreleaser.core.util.StringUtil;
 import me.hsgamer.mcreleaser.curseforge.CurseForgePlatform;
 import me.hsgamer.mcreleaser.discord.DiscordPlatform;
@@ -51,7 +52,20 @@ public class BundlePlatform implements Platform {
     }
 
     @Override
-    public Optional<BatchRunnable> createUploadRunnable(FileBundle fileBundle) {
+    public void prepare(SystemContext context) {
+        platforms.forEach(platform -> platform.prepare(context));
+    }
+
+    @Override
+    public List<PropertyKey<?>> getRequiredPropertyKeys() {
+        return platforms.stream()
+                .flatMap(platform -> platform.getRequiredPropertyKeys().stream())
+                .distinct()
+                .toList();
+    }
+
+    @Override
+    public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
         if (platforms.isEmpty()) {
             return Optional.empty();
         }
@@ -61,7 +75,7 @@ public class BundlePlatform implements Platform {
         TaskPool schedulePool = batchRunnable.getTaskPool(0);
         schedulePool.addLast(process -> {
             List<BatchRunnable> runnableList = platforms.stream()
-                    .map(platform -> platform.createUploadRunnable(fileBundle))
+                    .map(platform -> platform.createUploadRunnable(context))
                     .filter(Optional::isPresent)
                     .map(Optional::get)
                     .toList();

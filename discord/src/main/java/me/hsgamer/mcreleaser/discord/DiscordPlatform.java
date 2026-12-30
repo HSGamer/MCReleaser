@@ -1,44 +1,58 @@
 package me.hsgamer.mcreleaser.discord;
 
+import com.github.mizosoft.methanol.Methanol;
+import com.github.mizosoft.methanol.MutableRequest;
 import com.google.gson.*;
+import com.google.gson.annotations.SerializedName;
 import me.hsgamer.hscore.task.BatchRunnable;
-import me.hsgamer.mcreleaser.core.file.FileBundle;
 import me.hsgamer.mcreleaser.core.platform.Platform;
 import me.hsgamer.mcreleaser.core.property.CommonPropertyKey;
-import me.hsgamer.mcreleaser.core.util.PropertyKeyUtil;
+import me.hsgamer.mcreleaser.core.property.PropertyKey;
+import me.hsgamer.mcreleaser.core.property.SystemContext;
+import me.hsgamer.mcreleaser.core.property.SystemContext.Logger;
 import me.hsgamer.mcreleaser.core.util.StringUtil;
-import org.apache.hc.client5.http.classic.methods.HttpPost;
-import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
-import org.apache.hc.client5.http.impl.classic.HttpClients;
-import org.apache.hc.core5.http.ContentType;
-import org.apache.hc.core5.http.io.entity.EntityUtils;
-import org.apache.hc.core5.http.io.entity.StringEntity;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 public class DiscordPlatform implements Platform {
-    private final Logger logger = LoggerFactory.getLogger(getClass());
     private final Gson gson = new Gson();
+
+    private record DefaultMessage(
+            String content,
+            String username,
+            @SerializedName("avatar_url") String avatarUrl,
+            List<Embed> embeds) {
+    }
+
+    private record Embed(String title, String description, int color, List<Field> fields, Footer footer) {
+    }
+
+    private record Field(String name, String value) {
+    }
+
+    private record Footer(String text) {
+    }
 
     static String formatDescription(String description) {
         // Discord treats newlines as line breaks and renders CommonMark hard-break backslashes literally
         return description.replace("\\\r\n", "\n").replace("\\\n", "\n");
     }
 
-    private JsonElement getDefaultMessage() {
-        JsonObject jsonObject = new JsonObject();
-        String project = CommonPropertyKey.PROJECT.getValue("");
-        String version = CommonPropertyKey.VERSION.getValue("");
+    private DefaultMessage getDefaultMessage(SystemContext context, Logger logger) {
+        String project = context.get(CommonPropertyKey.PROJECT, "");
+        String version = context.get(CommonPropertyKey.VERSION, "");
 
         StringBuilder contentBuilder = new StringBuilder();
-        if (DiscordPropertyKey.MENTIONS.isPresent()) {
-            String[] mentions = StringUtil.splitCommaOrSpace(DiscordPropertyKey.MENTIONS.getValue());
+        String mentionsValue = context.get(DiscordPropertyKey.MENTIONS);
+        if (mentionsValue != null) {
+            String[] mentions = StringUtil.splitCommaOrSpace(mentionsValue);
             boolean hasMentions = false;
             for (String id : mentions) {
                 id = id.trim();
@@ -56,23 +70,13 @@ public class DiscordPlatform implements Platform {
         } else {
             contentBuilder.append("**").append(project).append("** has been updated to `").append(version).append("`!");
         }
-        jsonObject.addProperty("content", contentBuilder.toString().trim());
 
-        if (DiscordPropertyKey.PROFILE_NAME.isPresent()) {
-            jsonObject.addProperty("username", DiscordPropertyKey.PROFILE_NAME.getValue());
-        }
-        if (DiscordPropertyKey.PROFILE_AVATAR.isPresent()) {
-            jsonObject.addProperty("avatar_url", DiscordPropertyKey.PROFILE_AVATAR.getValue());
-        }
-
-        JsonArray embeds = new JsonArray();
-        JsonObject embed = new JsonObject();
-        embed.addProperty("title", CommonPropertyKey.NAME.getValue(""));
-        embed.addProperty("description", formatDescription(CommonPropertyKey.DESCRIPTION.getValue("")));
+        String profileName = context.get(DiscordPropertyKey.PROFILE_NAME);
+        String profileAvatar = context.get(DiscordPropertyKey.PROFILE_AVATAR);
 
         int color = 5814783;
-        if (DiscordPropertyKey.COLOR.isPresent()) {
-            String colorStr = DiscordPropertyKey.COLOR.getValue();
+        String colorStr = context.get(DiscordPropertyKey.COLOR);
+        if (colorStr != null) {
             try {
                 if (colorStr.startsWith("#")) {
                     color = Integer.parseInt(colorStr.substring(1), 16);
@@ -83,10 +87,10 @@ public class DiscordPlatform implements Platform {
                 logger.warn("Invalid color format: {}", colorStr);
             }
         }
-        embed.addProperty("color", color);
 
-        if (DiscordPropertyKey.LINKS.isPresent()) {
-            String linksJson = DiscordPropertyKey.LINKS.getValue();
+        List<Field> fields = null;
+        String linksJson = context.get(DiscordPropertyKey.LINKS);
+        if (linksJson != null) {
             try {
                 JsonObject linksObj = JsonParser.parseString(linksJson).getAsJsonObject();
                 StringBuilder linksBuilder = new StringBuilder();
@@ -96,40 +100,36 @@ public class DiscordPlatform implements Platform {
                 }
 
                 if (!linksBuilder.isEmpty()) {
-                    JsonArray fields = new JsonArray();
-                    JsonObject linksField = new JsonObject();
-                    linksField.addProperty("name", "Links");
-                    linksField.addProperty("value", linksBuilder.toString());
-                    fields.add(linksField);
-                    embed.add("fields", fields);
+                    fields = List.of(new Field("Links", linksBuilder.toString()));
                 }
             } catch (Exception e) {
                 logger.warn("Invalid links format: {}", linksJson);
             }
         }
 
-        JsonObject footer = new JsonObject();
-        footer.addProperty("text", "Created by MCReleaser");
-        embed.add("footer", footer);
-
-        embeds.add(embed);
-        jsonObject.add("embeds", embeds);
-        return jsonObject;
+        Embed embed = new Embed(
+                context.get(CommonPropertyKey.NAME, ""),
+                formatDescription(context.get(CommonPropertyKey.DESCRIPTION, "")),
+                color,
+                fields,
+                new Footer("Created by MCReleaser")
+        );
+        return new DefaultMessage(contentBuilder.toString().trim(), profileName, profileAvatar, List.of(embed));
     }
 
-    private JsonElement replacePlaceholders(JsonElement element) {
+    private JsonElement replacePlaceholders(JsonElement element, SystemContext context) {
         if (element.isJsonObject()) {
             JsonObject jsonObject = element.getAsJsonObject();
             JsonObject newObject = new JsonObject();
             for (Map.Entry<String, JsonElement> entry : jsonObject.entrySet()) {
-                newObject.add(entry.getKey(), replacePlaceholders(entry.getValue()));
+                newObject.add(entry.getKey(), replacePlaceholders(entry.getValue(), context));
             }
             return newObject;
         } else if (element.isJsonArray()) {
             JsonArray jsonArray = element.getAsJsonArray();
             JsonArray newArray = new JsonArray();
             for (JsonElement e : jsonArray) {
-                newArray.add(replacePlaceholders(e));
+                newArray.add(replacePlaceholders(e, context));
             }
             return newArray;
         } else if (element.isJsonPrimitive()) {
@@ -137,10 +137,10 @@ public class DiscordPlatform implements Platform {
             if (primitive.isString()) {
                 String value = primitive.getAsString();
                 value = value
-                        .replace("{project}", CommonPropertyKey.PROJECT.getValue(""))
-                        .replace("{name}", CommonPropertyKey.NAME.getValue(""))
-                        .replace("{version}", CommonPropertyKey.VERSION.getValue(""))
-                        .replace("{description}", formatDescription(CommonPropertyKey.DESCRIPTION.getValue("")));
+                        .replace("{project}", context.get(CommonPropertyKey.PROJECT, ""))
+                        .replace("{name}", context.get(CommonPropertyKey.NAME, ""))
+                        .replace("{version}", context.get(CommonPropertyKey.VERSION, ""))
+                        .replace("{description}", formatDescription(context.get(CommonPropertyKey.DESCRIPTION, "")));
                 return new JsonPrimitive(value);
             }
         }
@@ -148,19 +148,26 @@ public class DiscordPlatform implements Platform {
     }
 
     @Override
-    public Optional<BatchRunnable> createUploadRunnable(FileBundle fileBundle) {
-        if (PropertyKeyUtil.isAbsentAndAnnounce(logger, DiscordPropertyKey.URL)) {
+    public List<PropertyKey<?>> getRequiredPropertyKeys() {
+        return List.of(DiscordPropertyKey.URL);
+    }
+
+    @SuppressWarnings("resource") // Methanol is only AutoCloseable on Java 21+, project targets Java 17
+    @Override
+    public Optional<BatchRunnable> createUploadRunnable(SystemContext context) {
+        if (!getMissingPropertyKeys(context).isEmpty()) {
             return Optional.empty();
         }
 
+        Logger logger = context.getLogger(getClass());
         BatchRunnable batchRunnable = new BatchRunnable();
         batchRunnable.getTaskPool(1).addLast(process -> {
-            String webhookUrl = DiscordPropertyKey.URL.getValue();
-            String messageFilePath = DiscordPropertyKey.FILE.getValue();
+            String webhookUrl = context.getRequired(DiscordPropertyKey.URL);
+            String messageFilePath = context.get(DiscordPropertyKey.FILE);
 
-            JsonElement jsonElement;
+            Object message;
             if (messageFilePath == null || messageFilePath.isEmpty()) {
-                jsonElement = getDefaultMessage();
+                message = getDefaultMessage(context, logger);
             } else {
                 Path messageFile = Paths.get(messageFilePath);
                 if (!Files.exists(messageFile)) {
@@ -170,7 +177,7 @@ public class DiscordPlatform implements Platform {
                 }
                 try {
                     String rawContent = Files.readString(messageFile);
-                    jsonElement = replacePlaceholders(JsonParser.parseString(rawContent));
+                    message = replacePlaceholders(JsonParser.parseString(rawContent), context);
                 } catch (Exception e) {
                     logger.error("Failed to read or parse message file: {}", messageFile, e);
                     process.complete();
@@ -178,19 +185,18 @@ public class DiscordPlatform implements Platform {
                 }
             }
 
-            String content = gson.toJson(jsonElement);
+            String content = gson.toJson(message);
 
-            try (CloseableHttpClient client = HttpClients.createMinimal()) {
-                HttpPost post = new HttpPost(webhookUrl);
-                post.setEntity(new StringEntity(content, ContentType.APPLICATION_JSON));
-                client.execute(post, response -> {
-                    if (response.getCode() >= 200 && response.getCode() < 300) {
-                        logger.info("Successfully sent Discord message");
-                    } else {
-                        logger.error("Failed to send Discord message: {} - {}", response.getCode(), EntityUtils.toString(response.getEntity()));
-                    }
-                    return null;
-                });
+            try {
+                Methanol client = Methanol.create();
+                MutableRequest post = MutableRequest.POST(webhookUrl, HttpRequest.BodyPublishers.ofString(content))
+                        .header("Content-Type", "application/json");
+                HttpResponse<String> response = client.send(post, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                    logger.info("Successfully sent Discord message");
+                } else {
+                    logger.error("Failed to send Discord message: {} - {}", response.statusCode(), response.body());
+                }
             } catch (Exception e) {
                 logger.error("Failed to send Discord message", e);
             }

@@ -11,10 +11,6 @@
 
     <artifactId>mc-releaser-cli</artifactId>
 
-    <properties>
-        <tinylog.version>2.8.1</tinylog.version>
-    </properties>
-
     <build>
         <plugins>
             <plugin>
@@ -61,17 +57,10 @@
         <dependency>
             <groupId>org.tinylog</groupId>
             <artifactId>tinylog-api</artifactId>
-            <version>${tinylog.version}</version>
         </dependency>
         <dependency>
             <groupId>org.tinylog</groupId>
             <artifactId>tinylog-impl</artifactId>
-            <version>${tinylog.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.tinylog</groupId>
-            <artifactId>slf4j-tinylog</artifactId>
-            <version>${tinylog.version}</version>
         </dependency>
     </dependencies>
 </project>

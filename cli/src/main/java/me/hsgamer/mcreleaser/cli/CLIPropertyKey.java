@@ -2,8 +2,10 @@ package me.hsgamer.mcreleaser.cli;
 
 import me.hsgamer.mcreleaser.core.property.PropertyKey;
 
+import java.util.function.Function;
+
 public interface CLIPropertyKey {
-    PropertyKey PLATFORMS = new PropertyKey("platforms");
-    PropertyKey SYNC = new PropertyKey("sync");
-    PropertyKey FILES = new PropertyKey("files");
+    PropertyKey<String> PLATFORMS = new PropertyKey<>("platforms", Function.identity());
+    PropertyKey<Boolean> SYNC = new PropertyKey<>("sync", Boolean::parseBoolean);
+    PropertyKey<Boolean> ANNOUNCE_MISSING_KEY = new PropertyKey<>("announceMissingKey", Boolean::parseBoolean);
 }
